@@ -13,7 +13,7 @@ from scalp_status import label as scalp_label, tracked  # noqa: E402
 from report import render  # noqa: E402
 
 UK, NY = ZoneInfo('Europe/London'), ZoneInfo('America/New_York')
-from cli import parse, summary_of, STOCK_UNIVERSE  # noqa: E402
+from cli import parse, summary_of, STOCK_UNIVERSE, binance_perps  # noqa: E402
 NOW = time.time(); OUT, SYMBOL, QUIET = parse(sys.argv[1:], 'stocks')   # [OUTDIR] [--symbol SPCX] [--quiet]
 OPEN = urllib.request.build_opener()   # uses HTTPS_PROXY from the environment only if one is set
 FEE_TAKER, SLIPPAGE = 0.0005, 0.0002
@@ -36,7 +36,7 @@ ny = dt.datetime.fromtimestamp(NOW, NY)
 nm = ny.hour * 60 + ny.minute
 session = ny.weekday() < 5 and 9 * 60 + 30 <= nm < 16 * 60
 entries_ok = ny.weekday() < 5 and 9 * 60 + 45 <= nm < 15 * 60 + 30
-cg = get_json('https://api.coingecko.com/api/v3/derivatives?include_tickers=unexpired')
+cg = binance_perps(get_json)   # FIX 23 Nov: Binance-only list (the all-exchange list is capped at 100 rows)
 b = {x['symbol'][:-4]: x for x in cg if x.get('market') == 'Binance (Futures)' and x.get('contract_type') == 'perpetual'
      and x['symbol'].endswith('USDT') and x['symbol'][:-4] in UNIVERSE}
 passed, rejected, setups, ctx, items = [], [], [], {}, []

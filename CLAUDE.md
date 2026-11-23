@@ -90,7 +90,7 @@ All times are UK time (`Europe/London`, which handles GMT and BST).
   - 24h quote volume ≥ **$100M** `[PROPOSED]`. Your skill names quote volume but gives no number.
   - PASS: BTCUSDT (OI $7.4B, spread 0.01%, funding +0.007%).
   - FAIL: INITUSDT (OI $15M, funding −1.17%).
-- **L2 Shortlist:** top 20 by quote volume, plus the top 5 gainers and top 5 losers that pass L1, capped at 30. `[PROPOSED]` (your skill says top 10 by volume plus top 10 gainers.) Always report counts screened and analysed.
+- **L2 Shortlist** `[APPROVED 23 Nov]`: up to **100 liquid crypto perpetuals** per scan. Priority: the top 20 by quote volume that pass L1, then the top 5 gainers and top 5 losers that pass L1, then the remaining L1-passing contracts by volume until 100. Discovery uses CoinGecko's Binance-only contract list; stock/ETF/commodity-linked contracts (tagged `rwa_id`) are excluded here and scanned separately. Always report counts discovered, passing L1, shortlisted, analysed and unavailable. (Previously: top 20 + 5 gainers + 5 losers, capped at 30.)
 - **L3 Stock/ETF-linked filter:**
   - OI ≥ **$20M** `[SESSION, I relaxed this; needs approval]`
   - spread ≤ **0.05%** `[PROPOSED]`

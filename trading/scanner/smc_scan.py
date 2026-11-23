@@ -27,7 +27,7 @@ PLAN_SETUPS = []
 from zoneinfo import ZoneInfo
 
 UK = ZoneInfo('Europe/London'); UTC = dt.timezone.utc
-from cli import parse, summary_of  # noqa: E402
+from cli import parse, summary_of, binance_perps  # noqa: E402
 OUT, SYMBOL, QUIET = parse(sys.argv[1:], 'crypto')   # [OUTDIR] [--symbol AVAX] [--quiet]
 OPEN = urllib.request.build_opener()   # uses HTTPS_PROXY from the environment only if one is set
 
@@ -51,7 +51,7 @@ def ukd(ts): return dt.datetime.fromtimestamp(ts, UK).strftime('%d %b %H:%M')
 NOW = time.time()
 
 # ---------------- shortlist ----------------
-cg = get_json('https://api.coingecko.com/api/v3/derivatives?include_tickers=unexpired')
+cg = binance_perps(get_json)   # FIX 23 Nov: Binance-only list (the all-exchange list is capped at 100 rows)
 noprice = [x for x in cg if x.get('market') == 'Binance (Futures)' and x.get('contract_type') == 'perpetual'
            and str(x.get('symbol', '')).endswith('USDT') and not float(x.get('price') or 0) > 0]   # shown as 0.00 (rounding)
 for x in noprice:                       # FIX 15 Nov: use the index price for perps whose price rounds to 0.00 (e.g. 1000PEPE, PUMP)
@@ -59,7 +59,7 @@ for x in noprice:                       # FIX 15 Nov: use the index price for pe
 allp = [x for x in cg if x.get('market') == 'Binance (Futures)' and x.get('contract_type') == 'perpetual'
         and str(x.get('symbol', '')).endswith('USDT') and float(x.get('price') or 0) > 0]
 cg_asof = max(x['last_traded_at'] for x in allp)
-crypto = [x for x in allp if x['symbol'][:-4] not in NONCRYPTO]
+crypto = [x for x in allp if x['symbol'][:-4] not in NONCRYPTO and not x.get('rwa_id')]   # rwa_id = stock/ETF/commodity-linked
 def liq_reason(x):
     r = []
     if (x.get('open_interest') or 0) < LIQ['min_oi']: r.append(f"OI ${(x.get('open_interest') or 0)/1e6:.0f}M < $50M")
@@ -73,10 +73,11 @@ short, rejected = [], []
 for x in top_vol:
     (rejected if liq_reason(x) else short).append(x)
 losers = sorted([x for x in crypto if not liq_reason(x)], key=lambda x: x['price_percentage_change_24h'])[:5]
-for x in gainers + losers:                      # L2: top-20 volume + top-5 gainers + top-5 losers, cap 30
-    if x not in short and len(short) < 30: short.append(x)
+MAX_SHORT = 100                                 # L2 (approved 23 Nov): up to 100 liquid crypto perps per scan
+for x in gainers + losers:                      # priority: top-20 volume (passing L1), then top-5 gainers + top-5 losers
+    if x['symbol'] not in {y['symbol'] for y in short} and len(short) < MAX_SHORT: short.append(x)
 for x in sorted([x for x in crypto if not liq_reason(x)], key=lambda x: -x['volume_24h']):
-    if x not in short and len(short) < 20: short.append(x)   # fill to 20 with remaining liquid contracts when available
+    if x['symbol'] not in {y['symbol'] for y in short} and len(short) < MAX_SHORT: short.append(x)   # fill by volume
 if SYMBOL:                                     # single-contract check: analyse it whatever the shortlist says
     hit = [x for x in cg if x.get('market') == 'Binance (Futures)' and x.get('contract_type') == 'perpetual' and x.get('symbol') == SYMBOL]
     if not hit: sys.exit(f'{SYMBOL}: not found among Binance USDT perpetuals in the CoinGecko snapshot')
