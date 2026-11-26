@@ -189,8 +189,9 @@ def trigger_conflict(r):
     past_tp = r.get('tp1') is not None and ((r['trig'] >= r['tp1']) if bull else (r['trig'] <= r['tp1']))
     if not (past_w or past_tp): return None
     what = 'your maximum entry ' + g(r['worst']) + (' and the first target ' + g(r['tp1']) if past_tp else '')
-    return (f"⚠️ The 5m level it needs right now ({g(r['trig'])}) is already past {what}, so a close there can't be entered. "
-            f"It only becomes valid if a new 5m swing {'high' if bull else 'low'} forms inside the entry range; otherwise it ends as MISSED.")
+    tf = '5m' if r['plan'] == 'scalp' else '15m'                    # FIX 26 Nov: the 1H plan confirms on 15m, not 5m
+    return (f"⚠️ The {tf} level it needs right now ({g(r['trig'])}) is already past {what}, so a close there can't be entered. "
+            f"It only becomes valid if a new {tf} swing {'high' if bull else 'low'} forms inside the entry range; otherwise it ends as MISSED.")
 
 
 def card(r, now, ready_now_ok):
