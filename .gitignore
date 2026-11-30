@@ -1,3 +1,8 @@
 __pycache__/
 *.pyc
 trading/runs/
+
+# paper-alert monitor: secrets, state and logs stay local
+trading/monitor/.env
+trading/monitor/*.db
+trading/monitor/logs/

@@ -3,8 +3,9 @@
 
 Data:
   * Shortlist + spread/funding/OI/24h volume: CoinGecko /derivatives (Binance Futures tickers).
-  * Candles: Yahoo Finance chart API (spot, USD-quoted aggregate) as a PROXY for Binance perp candles,
-    because fapi.binance.com returns HTTP 451 from this environment.
+  * Candles: Kraken public OHLC (Kraken SPOT market, <BASE>USD) as a PROXY for Binance perp candles,
+    because fapi.binance.com returns HTTP 451 from this environment. No Yahoo fallback (26 Nov): a base
+    Kraken does not list is reported as DATA UNAVAILABLE.
 Rules (all on CLOSED candles only):
   * Swing high/low: fractal, N bars each side (strict on the left, >= on the right).
     A swing is only usable from the close of bar i+N ("knowable_at").
@@ -41,6 +42,8 @@ NONCRYPTO = set(('XAU XAG PAXG XAUT CL BZ NG HG USDC FDUSD SOXL SOXS SNDK KORU S
                  'PYPL CRWV IBIT SAMSUNG DRAM MUU').split())
 YMAP = {'HYPE': 'HYPE32196-USD', 'PEPE': 'PEPE24478-USD', 'UNI': 'UNI7083-USD', 'SUI': 'SUI20947-USD',
         'TAO': 'TAO22974-USD'}
+KRAKEN_BASE = {'BTC': 'XBT'}          # Kraken asset codes that differ from Binance's (others are queried as <BASE>USD)
+from exchange_check import kraken as kraken_ohlc  # noqa: E402  (Kraken spot candles, unfinished candle dropped)
 
 def get_json(url):
     return json.loads(OPEN.open(urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'}), timeout=40).read())
@@ -114,15 +117,17 @@ report = dict(scan_time_uk=dt.datetime.fromtimestamp(NOW, UK).strftime('%a %d %b
 for x in short:
     base = x['symbol'][:-4]; scale = 1.0
     if base.startswith('1000'): base, scale = base[4:], 1000.0
-    ysym = YMAP.get(base, f'{base}-USD')
-    item = dict(sym=x['symbol'], yahoo=ysym, perp_price=float(x['price']), index=x.get('index'), chg24=x['price_percentage_change_24h'],
+    kpair = KRAKEN_BASE.get(base, base) + 'USD'          # 26 Nov: Kraken's own spot candles replace Yahoo (no proxy substitutes)
+    item = dict(sym=x['symbol'], candles=f'Kraken {kpair} spot', perp_price=float(x['price']), index=x.get('index'), chg24=x['price_percentage_change_24h'],
                 vol24=x['volume_24h'], oi=x.get('open_interest'), funding=x.get('funding_rate'), spread=x.get('spread'))
     try:
-        h1 = [(t, o*scale, h*scale, l*scale, c*scale) for t, o, h, l, c in yahoo(ysym, '1h', '60d', 3600)]
-        m15 = [(t, o*scale, h*scale, l*scale, c*scale) for t, o, h, l, c in yahoo(ysym, '15m', '5d', 900)]
-        m5 = [(t, o*scale, h*scale, l*scale, c*scale) for t, o, h, l, c in yahoo(ysym, '5m', '2d', 300)]
+        got = {}
+        for mins in (60, 15, 5):
+            key, rows, _ = kraken_ohlc(kpair, mins); time.sleep(1)   # closed candles only; ~1 request/s for Kraken's public limit
+            got[mins] = [(t, o*scale, h*scale, l*scale, c*scale) for t, o, h, l, c in rows]
+        h1, m15, m5 = got[60], got[15], got[5]; item['candles'] = f'Kraken {key} spot'
     except Exception as e:
-        item['status'] = f'UNAVAILABLE: candle fetch failed ({str(e)[:60]})'; report['symbols'].append(item); continue
+        item['status'] = f'DATA UNAVAILABLE: no Kraken candles for {kpair} ({str(e)[:60]})'; report['symbols'].append(item); continue
     if h1 and m15 and m15[-1][0] + 900 > h1[-1][0] + 2 * 3600:   # FIX 15 Nov: 1H lagging, 15m current
         extra = [r for r in resample([r for r in m15 if r[0] >= h1[-1][0] + 3600], 900, 3600) if r[0] > h1[-1][0]]
         if extra: h1 = h1 + extra; item['h1_filled_from_15m'] = len(extra)
@@ -158,7 +163,7 @@ noprice = [x for x in noprice if not x.get('price_from_index')]
 noprice_liquid = sorted([x for x in noprice if x['symbol'][:-4] not in NONCRYPTO and not liq_reason(x)], key=lambda x: -(x.get('volume_24h') or 0))
 unavail = [f"{it['sym']} ({it['status'].split(':')[0].lower()}: {it['status'].split(':', 2)[-1].strip()[:40]})" for it in report['symbols'] if it.get('status') != 'ok']
 DATA = [f"**Data:** {report['n_crypto']} crypto USDT perps screened (CoinGecko snapshot {report['coingecko_lag_min']} min old) → "
-        f"{len(short)} shortlisted → {len(okk)} analysed. Candles: Yahoo spot (proxy for the Binance contract), closed bars only. "
+        f"{len(short)} shortlisted → {len(okk)} analysed. Candles: Kraken SPOT <BASE>USD (proxy for the Binance contract), closed bars only. "
         "All levels APPROXIMATE, paper watchlist only.",
         "- **READY NOW unavailable — live contract data missing** (Binance API HTTP 451: no exact-contract closed candles or bid/ask).",
         f"- Failed liquidity (top-20 volume): " + (', '.join(f"{r['sym']} ({'; '.join(r['why'])})" for r in report['rejected_top_volume']) or 'none')]
@@ -177,7 +182,7 @@ report['plans'] = PLAN_SETUPS; report['four_rows_md'] = FOUR_ROWS
 report['not_screened_price0'] = [x['symbol'] for x in noprice]
 open(f'{OUT}/scan.md', 'w').write(f"# Scan {report['scan_time_uk']}\n\n" + FOUR_ROWS + "\n")
 ONE_LINE = (f"Data: {'single-contract check ' + SYMBOL + '; ' if SYMBOL else ''}{report['n_crypto']} perps screened → {len(short)} shortlisted → {len(okk)} analysed. "
-            f"Yahoo spot candles stand in for Binance (CoinGecko snapshot {report['coingecko_lag_min']} min old). "
+            f"Kraken SPOT candles stand in for Binance (CoinGecko snapshot {report['coingecko_lag_min']} min old). "
             "READY NOW unavailable — no live Binance contract data; levels approximate."
             + (' Not evaluated: ' + ', '.join(it['sym'] for it in report['symbols'] if it.get('status') != 'ok') + '.' if unavail else '')
             + (' Not screened (price 0.00 in snapshot): ' + ', '.join(x['symbol'] for x in noprice_liquid[:3]) + '.' if noprice_liquid and not SYMBOL else ''))
@@ -196,7 +201,7 @@ for it in report['symbols']:
     c4, c1 = it['ctx4h'], it['ctx1h']
     def b(c):
         lb = c['last_break']; return f"{c['bias']} (last {lb['ev']} {lb['dir']} @ {lb['level']:.6g} on {ukd(lb['t'])})" if lb else str(c['bias'])
-    print(f"\n{it['sym']} BinanceIndex {it['index']:.6g} YahooSpot {it['spot_last']:.6g} proxyGap {it['proxy_gap_pct']}% 24h {it['chg24']:+.2f}% spread {it['spread']}% fund {it['funding']:+.4f}% | last closed {it['last_closed']}")
+    print(f"\n{it['sym']} BinanceIndex {it['index']:.6g} KrakenSpot {it['spot_last']:.6g} proxyGap {it['proxy_gap_pct']}% 24h {it['chg24']:+.2f}% spread {it['spread']}% fund {it['funding']:+.4f}% | last closed {it['last_closed']}")
     print(f"  4H {b(c4)} | 1H {b(c1)} | 1H last swing H {c1['lastH']['price']:.6g} ({ukd(c1['lastH']['t'])}, known {ukd(c1['lastH']['known_at'])}) L {c1['lastL']['price']:.6g} ({ukd(c1['lastL']['t'])}, known {ukd(c1['lastL']['known_at'])})")
     for s in it['seqs']:
         print(f"  15m {s['dir']}: {s['status']} age {s['age_h']}h dist {s.get('dist_pct')}%/{s.get('dist_atr1h')}xATR1H | sweep {s['sweep']['level']:.6g} (swing {s['sweep']['swing_t']}) on {s['sweep']['bar']} ext {s['sweep']['extreme']:.6g}"
